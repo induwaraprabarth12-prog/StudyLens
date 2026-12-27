@@ -1,0 +1,6 @@
+{
+  "name": "StudyLens",
+  "description": "Dark-mode AI study app that turns PDFs and pasted notes into clear summaries, key bullet points, and 5-question multiple-choice quizzes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
