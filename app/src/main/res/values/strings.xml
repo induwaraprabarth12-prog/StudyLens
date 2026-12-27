@@ -66,4 +66,22 @@
     <string name="score_percent_fmt">%1$d%%</string>
     <string name="question_number_fmt">Q%1$d</string>
     <string name="share_subject_fmt">StudyLens Guide: %1$s</string>
+    <string name="cd_settings">API key settings</string>
+    <string name="settings_title">Gemini API Settings</string>
+    <string name="settings_subtitle">Direct REST API via OkHttp</string>
+    <string name="settings_close_cd">Close settings</string>
+    <string name="settings_api_key_label">GEMINI API KEY</string>
+    <string name="settings_api_key_placeholder">AIza…</string>
+    <string name="settings_toggle_visibility_cd">Toggle API key visibility</string>
+    <string name="settings_test_key">Test Key</string>
+    <string name="settings_testing">Testing…</string>
+    <string name="settings_model_label">MODEL</string>
+    <string name="settings_privacy_note">Your key stays on this device only (excluded from cloud backups) and is sent directly over HTTPS in the x-goog-api-key header to generativelanguage.googleapis.com.</string>
+    <string name="settings_save">Save Settings</string>
+    <string name="settings_remove">Remove</string>
+    <string name="settings_missing_key_notice">Paste your Gemini API key below to generate summaries, key points, and quizzes.</string>
+    <string name="settings_saved_snackbar">Gemini API settings saved</string>
+    <string name="settings_removed_snackbar">Gemini API key removed</string>
+    <string name="api_key_banner_missing">Add your Gemini API key to start</string>
+    <string name="api_key_banner_action">Add Key</string>
 </resources>

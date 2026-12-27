@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,8 +76,10 @@ import com.example.ui.theme.LocalStudyColors
 fun StudyTopBar(
     showBack: Boolean,
     showNewAction: Boolean,
+    hasApiKey: Boolean,
     onBack: () -> Unit,
     onNewMaterial: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -155,9 +158,9 @@ fun StudyTopBar(
                 modifier = Modifier.testTag("new_material_button"),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
@@ -173,6 +176,34 @@ fun StudyTopBar(
                     )
                 }
             }
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+
+        Box(contentAlignment = Alignment.Center) {
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("settings_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = stringResource(R.string.cd_settings),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 10.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (hasApiKey) {
+                            LocalStudyColors.current.success
+                        } else {
+                            LocalStudyColors.current.warning
+                        }
+                    ),
+            )
         }
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.UploadFile
@@ -75,6 +76,7 @@ fun InputPane(
     onClearText: () -> Unit,
     onTrySample: () -> Unit,
     onGenerate: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -83,6 +85,51 @@ fun InputPane(
     ) {
         if (showHero) {
             HeroBannerCard(compact = !hasResults)
+        }
+
+        AnimatedVisibility(visible = !state.hasApiKey) {
+            val semantic = LocalStudyColors.current
+            Surface(
+                onClick = onOpenSettings,
+                shape = RoundedCornerShape(14.dp),
+                color = semantic.warningContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, semantic.warning.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("missing_api_key_banner"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = semantic.warning,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.api_key_banner_missing),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = semantic.onWarningContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(50.dp),
+                        color = semantic.warning.copy(alpha = 0.2f),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.api_key_banner_action),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = semantic.warning,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
         }
 
         ModeSegmentedToggle(

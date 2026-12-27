@@ -48,24 +48,29 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.StudyGuide
 import com.example.data.StudyUiState
+import com.example.ui.components.ApiKeySettingsDialog
 import com.example.ui.components.EmptyResultsPane
 import com.example.ui.components.ErrorStudyPanel
 import com.example.ui.components.InputPane
 import com.example.ui.components.LoadingStudyPanel
 import com.example.ui.components.ResultsPane
 import com.example.ui.components.StudyTopBar
-import com.example.ui.theme.LocalStudyColors
 import kotlinx.coroutines.launch
 
 @Composable
-fun StudyLensApp(
-    viewModel: StudyViewModel = viewModel(),
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+fun StudyLensApp() {
     val context = LocalContext.current
+    val factory = remember(context.applicationContext) {
+        StudyViewModel.factory(context.applicationContext)
+    }
+    val viewModel: StudyViewModel = viewModel(factory = factory)
+    val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
     val copiedMessage = stringResource(R.string.summary_copied)
+    val savedMessage = stringResource(R.string.settings_saved_snackbar)
+    val removedMessage = stringResource(R.string.settings_removed_snackbar)
 
     val pdfPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -96,6 +101,25 @@ fun StudyLensApp(
             putExtra(Intent.EXTRA_TEXT, guide.toPlainTextShare())
         }
         context.startActivity(Intent.createChooser(shareIntent, subject))
+    }
+
+    if (state.showSettingsDialog) {
+        ApiKeySettingsDialog(
+            initialApiKey = state.apiKey,
+            selectedModel = state.selectedModel,
+            keyTestStatus = state.keyTestStatus,
+            missingKeyNotice = state.missingKeyNotice,
+            onDismiss = viewModel::dismissSettings,
+            onTestKey = viewModel::testApiKey,
+            onSave = { key, model ->
+                viewModel.saveApiSettings(key, model)
+                scope.launch { snackbarHostState.showSnackbar(savedMessage) }
+            },
+            onRemoveKey = {
+                viewModel.removeApiKey()
+                scope.launch { snackbarHostState.showSnackbar(removedMessage) }
+            },
+        )
     }
 
     val isGenerating = state.uiState is StudyUiState.Loading
@@ -137,12 +161,13 @@ fun StudyLensApp(
                 StudyTopBar(
                     showBack = !isExpanded && state.showCompactResults,
                     showNewAction = hasResults && (isExpanded || state.showCompactResults),
+                    hasApiKey = state.hasApiKey,
                     onBack = viewModel::backToInput,
                     onNewMaterial = viewModel::startNewMaterial,
+                    onOpenSettings = { viewModel.openSettings(showMissingNotice = false) },
                 )
 
                 if (isExpanded) {
-                    // Canonical two-pane studio layout for tablets/desktop-width screens
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -167,6 +192,7 @@ fun StudyLensApp(
                                 onClearText = viewModel::clearText,
                                 onTrySample = viewModel::loadSampleNotes,
                                 onGenerate = viewModel::generateStudyGuide,
+                                onOpenSettings = { viewModel.openSettings(showMissingNotice = false) },
                             )
                         }
 
@@ -185,10 +211,8 @@ fun StudyLensApp(
                         }
                     }
                 } else {
-                    // Clean mobile-first single-column layout centered with max reading width
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize(),
+                        modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         AnimatedContent(
@@ -226,6 +250,7 @@ fun StudyLensApp(
                                         onClearText = viewModel::clearText,
                                         onTrySample = viewModel::loadSampleNotes,
                                         onGenerate = viewModel::generateStudyGuide,
+                                        onOpenSettings = { viewModel.openSettings(showMissingNotice = false) },
                                     )
                                 } else {
                                     StudyRightPaneContent(

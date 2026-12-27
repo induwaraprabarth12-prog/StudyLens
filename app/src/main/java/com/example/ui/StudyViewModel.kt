@@ -6,20 +6,25 @@ import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.ApiKeyStore
+import com.example.data.GeminiModelOption
 import com.example.data.InputMode
+import com.example.data.KeyTestStatus
+import com.example.data.MissingApiKeyException
 import com.example.data.PdfReadError
 import com.example.data.PdfReadResult
 import com.example.data.PdfReader
 import com.example.data.SampleStudyNotes
 import com.example.data.SelectedPdf
 import com.example.data.StudyAiRepository
+import com.example.data.StudyGuide
 import com.example.data.StudyResultTab
 import com.example.data.StudyUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,25 +49,93 @@ data class StudyScreenState(
     val quizSubmitted: Boolean = false,
     val instantCheckEnabled: Boolean = false,
     val showCompactResults: Boolean = false,
+    val apiKey: String = "",
+    val selectedModel: GeminiModelOption = GeminiModelOption.DEFAULT,
+    val showSettingsDialog: Boolean = false,
+    val missingKeyNotice: Boolean = false,
+    val keyTestStatus: KeyTestStatus = KeyTestStatus.Idle,
 ) {
+    val hasApiKey: Boolean
+        get() = apiKey.isNotBlank()
+
     val wordCount: Int
         get() = pastedText.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
-
-    val canGenerate: Boolean
-        get() = when (inputMode) {
-            InputMode.PDF -> selectedPdf != null && !isReadingPdf
-            InputMode.TEXT -> pastedText.trim().length >= MIN_TEXT_LENGTH
-        }
 }
 
 class StudyViewModel(
+    private val apiKeyStore: ApiKeyStore,
     private val aiRepository: StudyAiRepository = StudyAiRepository(),
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(StudyScreenState())
+    private val _state = MutableStateFlow(
+        StudyScreenState(
+            apiKey = apiKeyStore.getApiKey(),
+            selectedModel = apiKeyStore.getSelectedModel(),
+        )
+    )
     val state: StateFlow<StudyScreenState> = _state.asStateFlow()
 
     private var generationJob: Job? = null
+    private var keyTestJob: Job? = null
+
+    fun openSettings(showMissingNotice: Boolean = false) {
+        _state.update {
+            it.copy(
+                showSettingsDialog = true,
+                missingKeyNotice = showMissingNotice,
+                keyTestStatus = KeyTestStatus.Idle,
+            )
+        }
+    }
+
+    fun dismissSettings() {
+        keyTestJob?.cancel()
+        _state.update {
+            it.copy(
+                showSettingsDialog = false,
+                missingKeyNotice = false,
+                keyTestStatus = KeyTestStatus.Idle,
+            )
+        }
+    }
+
+    fun testApiKey(candidateKey: String) {
+        keyTestJob?.cancel()
+        keyTestJob = viewModelScope.launch {
+            _state.update { it.copy(keyTestStatus = KeyTestStatus.Testing) }
+            val result = aiRepository.verifyApiKey(candidateKey)
+            _state.update { it.copy(keyTestStatus = result) }
+        }
+    }
+
+    fun saveApiSettings(apiKey: String, model: GeminiModelOption) {
+        val trimmed = apiKey.trim()
+        apiKeyStore.saveApiKey(trimmed)
+        apiKeyStore.saveSelectedModel(model)
+        keyTestJob?.cancel()
+        _state.update {
+            it.copy(
+                apiKey = trimmed,
+                selectedModel = model,
+                showSettingsDialog = false,
+                missingKeyNotice = false,
+                keyTestStatus = KeyTestStatus.Idle,
+            )
+        }
+    }
+
+    fun removeApiKey() {
+        apiKeyStore.clearApiKey()
+        keyTestJob?.cancel()
+        _state.update {
+            it.copy(
+                apiKey = "",
+                keyTestStatus = KeyTestStatus.Idle,
+                showSettingsDialog = false,
+                missingKeyNotice = false,
+            )
+        }
+    }
 
     fun setInputMode(mode: InputMode) {
         _state.update {
@@ -150,6 +223,14 @@ class StudyViewModel(
 
     fun generateStudyGuide() {
         val current = _state.value
+        if (!current.hasApiKey) {
+            openSettings(showMissingNotice = true)
+            return
+        }
+
+        val apiKey = current.apiKey
+        val model = current.selectedModel
+
         when (current.inputMode) {
             InputMode.PDF -> {
                 val pdf = current.selectedPdf
@@ -158,7 +239,11 @@ class StudyViewModel(
                     return
                 }
                 launchGeneration {
-                    aiRepository.generateFromPdf(pdf) { stage ->
+                    aiRepository.generateFromPdf(
+                        apiKey = apiKey,
+                        modelOption = model,
+                        pdf = pdf,
+                    ) { stage ->
                         _state.update { s ->
                             if (s.uiState is StudyUiState.Loading) {
                                 s.copy(uiState = StudyUiState.Loading(stage))
@@ -177,6 +262,8 @@ class StudyViewModel(
                 }
                 launchGeneration {
                     aiRepository.generateFromText(
+                        apiKey = apiKey,
+                        modelOption = model,
                         text = trimmed,
                         sourceLabel = current.activeSourceLabel,
                     ) { stage ->
@@ -193,7 +280,7 @@ class StudyViewModel(
         }
     }
 
-    private fun launchGeneration(block: suspend () -> com.example.data.StudyGuide) {
+    private fun launchGeneration(block: suspend () -> StudyGuide) {
         generationJob?.cancel()
         generationJob = viewModelScope.launch {
             _state.update {
@@ -215,23 +302,23 @@ class StudyViewModel(
                         selectedTab = StudyResultTab.SUMMARY,
                     )
                 }
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Study guide generation timed out", e)
+            } catch (e: MissingApiKeyException) {
                 _state.update {
                     it.copy(
-                        uiState = StudyUiState.Error(
-                            "Request timed out while analyzing your material. Please try again with a shorter excerpt or check your connection."
-                        )
+                        uiState = StudyUiState.Idle,
+                        showCompactResults = false,
+                        showSettingsDialog = true,
+                        missingKeyNotice = true,
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Study guide generation failed", e)
+                Log.e(TAG, "Study guide generation failed: ${e.javaClass.simpleName}")
                 _state.update {
                     it.copy(
                         uiState = StudyUiState.Error(
-                            e.localizedMessage ?: "Failed to generate study guide. Please try again."
+                            e.message ?: "Failed to generate study guide. Please try again."
                         )
                     )
                 }
@@ -301,7 +388,21 @@ class StudyViewModel(
     fun startNewMaterial() {
         generationJob?.cancel()
         _state.update {
-            StudyScreenState(inputMode = it.inputMode)
+            StudyScreenState(
+                inputMode = it.inputMode,
+                apiKey = it.apiKey,
+                selectedModel = it.selectedModel,
+            )
         }
+    }
+
+    companion object {
+        fun factory(context: Context): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return StudyViewModel(ApiKeyStore(context.applicationContext)) as T
+                }
+            }
     }
 }
