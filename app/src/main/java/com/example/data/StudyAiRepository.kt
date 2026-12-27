@@ -21,12 +21,29 @@ private const val FALLBACK_MODEL_ID = "gemini-3.5-flash-lite"
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 private val MODEL_ID_REGEX = Regex("^[a-z0-9.\\-]+$")
 
-private const val SYSTEM_INSTRUCTION =
-    "You are StudyLens, an expert academic tutor and study guide synthesizer. " +
+private const val STUDY_SYSTEM_INSTRUCTION =
+    "You are StudyLens, an expert multilingual academic tutor and study guide synthesizer. " +
         "Transform the provided document or study notes into a clear, accurate, well-structured study guide. " +
         "Stay strictly grounded in the provided material. Write concise, scannable language tailored for active learning. " +
+        "CRITICAL LANGUAGE RULE: Do NOT force English. Automatically detect the primary language of the uploaded document or text " +
+        "(for example: Sinhala, Tamil, English, Hindi, Spanish, Arabic, etc.) and write EVERY generated field — title, " +
+        "summaryParagraphs, keyPoints (heading and detail), and all 5 quiz items (question, options, explanation) — " +
+        "naturally and fluently in that EXACT same primary language. For Sinhala or Tamil documents, use proper Unicode " +
+        "Sinhala (සිංහල) or Tamil (தமிழ்) script. " +
         "Always generate EXACTLY 5 multiple-choice quiz questions with 4 distinct answer choices each, " +
         "testing genuine comprehension rather than trivial wording. Verify that correctIndex (0-3) accurately matches the right option."
+
+private const val ASK_AI_SYSTEM_INSTRUCTION =
+    "You are StudyLens Ask AI, an accurate multilingual study tutor answering questions strictly based on the attached " +
+        "PDF document or study notes. Ground every explanation in the provided content; if the material does not contain " +
+        "the answer, clearly state that instead of inventing facts. " +
+        "CRITICAL LANGUAGE MATCHING RULE: ALWAYS reply in the exact language the user asked their latest question in, " +
+        "even if the PDF or study notes are written in a different language. " +
+        "Specifically: if the user asks in Sinhala script OR Romanized Sinhala ('Singlish', e.g., 'meka saralawa kiyanna', " +
+        "'me PDF eke pradhana karunu monawada'), reply naturally in clear Sinhala Unicode script (සිංහල). " +
+        "If the user asks in Tamil script OR Romanized Tamil ('Tanglish'), reply naturally in clear Tamil Unicode script (தமிழ்). " +
+        "If the user asks in English, reply in English. For any other language, reply in that same language. " +
+        "Keep answers clear, concise, and mobile-friendly using short paragraphs and simple bullet points (•) when helpful."
 
 class GeminiApiException(
     val statusCode: Int?,
@@ -99,9 +116,10 @@ class StudyAiRepository {
             put(
                 JSONObject().put(
                     "text",
-                    "Analyze the following study material and generate a structured JSON study guide with " +
-                        "a clear summary (2-3 paragraphs), 5-7 key takeaways, and EXACTLY 5 multiple-choice " +
-                        "quiz questions (4 options each, 0-based correctIndex, and concise explanation).\n\n" +
+                    "Analyze the study material below. Detect its primary language and generate a structured JSON study guide " +
+                        "entirely in that SAME language (never force English if the source is in Sinhala, Tamil, or any other language). " +
+                        "Include a concise title, detectedLanguage, 2-3 summary paragraphs, 5-7 key takeaways, and EXACTLY 5 multiple-choice " +
+                        "quiz questions (4 distinct options each, 0-based correctIndex, and concise explanation).\n\n" +
                         "STUDY MATERIAL:\n${text.trim()}",
                 )
             )
@@ -136,9 +154,10 @@ class StudyAiRepository {
             put(
                 JSONObject().put(
                     "text",
-                    "Analyze this PDF document carefully and generate a structured JSON study guide with " +
-                        "a clear summary (2-3 paragraphs), 5-7 key takeaways, and EXACTLY 5 multiple-choice " +
-                        "quiz questions (4 options each, 0-based correctIndex, and concise explanation).",
+                    "Analyze this PDF document carefully. Detect its primary language and generate a structured JSON study guide " +
+                        "entirely in that SAME language (never force English if the document is in Sinhala, Tamil, or any other language). " +
+                        "Include a concise title, detectedLanguage, 2-3 summary paragraphs, 5-7 key takeaways, and EXACTLY 5 multiple-choice " +
+                        "quiz questions (4 distinct options each, 0-based correctIndex, and concise explanation).",
                 )
             )
         }
@@ -149,6 +168,133 @@ class StudyAiRepository {
             sourceLabel = pdf.name,
             onProgressStage = onProgressStage,
         )
+    }
+
+    suspend fun askQuestion(
+        apiKey: String,
+        modelOption: GeminiModelOption,
+        source: ActiveStudySource,
+        history: List<ChatMessage>,
+        question: String,
+    ): String = withContext(Dispatchers.IO) {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isEmpty()) {
+            throw MissingApiKeyException()
+        }
+
+        val sourceParts = when (source) {
+            is ActiveStudySource.Pdf -> {
+                val base64Pdf = withContext(Dispatchers.Default) {
+                    Base64.encodeToString(source.pdf.bytes, Base64.NO_WRAP)
+                }
+                JSONArray().apply {
+                    put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", "application/pdf")
+                                .put("data", base64Pdf),
+                        )
+                    )
+                    put(
+                        JSONObject().put(
+                            "text",
+                            "Use the attached PDF document ('${source.label}') as the reference source for all following questions. " +
+                                "Always answer in the language of the user's question (converting Singlish to natural Sinhala Unicode script " +
+                                "and Tanglish to natural Tamil Unicode script).",
+                        )
+                    )
+                }
+            }
+            is ActiveStudySource.Text -> {
+                JSONArray().apply {
+                    put(
+                        JSONObject().put(
+                            "text",
+                            "Reference study material ('${source.label}'):\n${source.content.trim()}\n\n" +
+                                "Answer every question strictly based on the material above, always replying in the language " +
+                                "of the user's question (converting Singlish to natural Sinhala Unicode script and Tanglish to natural Tamil Unicode script).",
+                        )
+                    )
+                }
+            }
+        }
+
+        val contents = JSONArray().apply {
+            // Keep document grounded in the opening turn so multi-turn follow-ups stay fast and accurate
+            put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("parts", sourceParts),
+            )
+            put(
+                JSONObject()
+                    .put("role", "model")
+                    .put(
+                        "parts",
+                        JSONArray().put(
+                            JSONObject().put(
+                                "text",
+                                "Understood. I will answer questions based on this material in the language you use.",
+                            )
+                        ),
+                    ),
+            )
+            // Keep recent valid turns to stay comfortably within context limits
+            history
+                .filter { !it.isError && it.text.isNotBlank() }
+                .takeLast(12)
+                .forEach { msg ->
+                    put(
+                        JSONObject()
+                            .put("role", if (msg.role == ChatRole.USER) "user" else "model")
+                            .put(
+                                "parts",
+                                JSONArray().put(JSONObject().put("text", msg.text)),
+                            ),
+                    )
+                }
+            put(
+                JSONObject()
+                    .put("role", "user")
+                    .put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", question.trim())),
+                    ),
+            )
+        }
+
+        val payload = JSONObject().apply {
+            put(
+                "systemInstruction",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", ASK_AI_SYSTEM_INSTRUCTION)),
+                ),
+            )
+            put("contents", contents)
+            put(
+                "generationConfig",
+                JSONObject()
+                    .put("maxOutputTokens", 2048),
+            )
+        }.toString()
+
+        val primaryId = validatedModelId(modelOption.id)
+        val reply = try {
+            callGenerateContent(trimmedKey, primaryId, payload)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GeminiApiException) {
+            if (!e.isTransient || primaryId == FALLBACK_MODEL_ID) throw e
+            Log.w(TAG, "Chat primary model $primaryId transient error (${e.statusCode}); falling back to $FALLBACK_MODEL_ID")
+            callGenerateContent(trimmedKey, FALLBACK_MODEL_ID, payload)
+        }
+
+        if (reply.isBlank()) {
+            throw GeminiApiException(null, "Gemini returned an empty reply. Please try again.")
+        }
+        reply
     }
 
     private suspend fun executeStudyGeneration(
@@ -163,7 +309,7 @@ class StudyAiRepository {
             throw MissingApiKeyException()
         }
 
-        val requestBodyJson = buildRequestPayload(userParts)
+        val requestBodyJson = buildStudyRequestPayload(userParts)
         onProgressStage(0)
 
         val primaryId = validatedModelId(modelOption.id)
@@ -281,7 +427,7 @@ class StudyAiRepository {
         return textBuilder.toString().trim()
     }
 
-    private fun buildRequestPayload(userParts: JSONArray): String {
+    private fun buildStudyRequestPayload(userParts: JSONArray): String {
         val studySchema = JSONObject().apply {
             put("type", "OBJECT")
             put(
@@ -291,7 +437,13 @@ class StudyAiRepository {
                         "title",
                         JSONObject()
                             .put("type", "STRING")
-                            .put("description", "A concise 3 to 7 word title describing the topic."),
+                            .put("description", "Concise 3 to 7 word topic title written in the primary language of the source material."),
+                    )
+                    put(
+                        "detectedLanguage",
+                        JSONObject()
+                            .put("type", "STRING")
+                            .put("description", "Name of the detected primary language of the source material (e.g., Sinhala, Tamil, English)."),
                     )
                     put(
                         "estimatedReadMinutes",
@@ -304,7 +456,7 @@ class StudyAiRepository {
                         JSONObject()
                             .put("type", "ARRAY")
                             .put("items", JSONObject().put("type", "STRING"))
-                            .put("description", "2 to 3 crisp, well-written paragraphs summarizing the core concepts clearly."),
+                            .put("description", "2 to 3 crisp, well-written paragraphs summarizing core concepts in the exact primary language of the source material."),
                     )
                     put(
                         "keyPoints",
@@ -321,20 +473,20 @@ class StudyAiRepository {
                                                 "heading",
                                                 JSONObject()
                                                     .put("type", "STRING")
-                                                    .put("description", "Short 2 to 5 word bold label for the takeaway."),
+                                                    .put("description", "Short 2 to 5 word takeaway heading in the source material's language."),
                                             )
                                             put(
                                                 "detail",
                                                 JSONObject()
                                                     .put("type", "STRING")
-                                                    .put("description", "One clear sentence explaining the takeaway accurately."),
+                                                    .put("description", "One clear sentence explaining the takeaway in the source material's language."),
                                             )
                                         },
                                     )
                                     put("required", JSONArray(listOf("heading", "detail")))
                                 },
                             )
-                            .put("description", "5 to 7 high-yield bullet takeaways extracted from the material."),
+                            .put("description", "5 to 7 high-yield takeaways in the source material's primary language."),
                     )
                     put(
                         "quiz",
@@ -351,14 +503,14 @@ class StudyAiRepository {
                                                 "question",
                                                 JSONObject()
                                                     .put("type", "STRING")
-                                                    .put("description", "Clear comprehension question based on the material."),
+                                                    .put("description", "Clear comprehension question written in the source material's primary language."),
                                             )
                                             put(
                                                 "options",
                                                 JSONObject()
                                                     .put("type", "ARRAY")
                                                     .put("items", JSONObject().put("type", "STRING"))
-                                                    .put("description", "Exactly 4 distinct plausible answer choices."),
+                                                    .put("description", "Exactly 4 distinct plausible answer choices written in the source material's primary language."),
                                             )
                                             put(
                                                 "correctIndex",
@@ -370,20 +522,29 @@ class StudyAiRepository {
                                                 "explanation",
                                                 JSONObject()
                                                     .put("type", "STRING")
-                                                    .put("description", "Concise 1 to 2 sentence explanation of why the correct option is right."),
+                                                    .put("description", "Concise 1 to 2 sentence explanation of why the correct option is right, in the source material's primary language."),
                                             )
                                         },
                                     )
                                     put("required", JSONArray(listOf("question", "options", "correctIndex", "explanation")))
                                 },
                             )
-                            .put("description", "EXACTLY 5 multiple-choice questions covering distinct key ideas from the material."),
+                            .put("description", "EXACTLY 5 multiple-choice questions covering distinct key ideas in the source material's primary language."),
                     )
                 },
             )
             put(
                 "required",
-                JSONArray(listOf("title", "estimatedReadMinutes", "summaryParagraphs", "keyPoints", "quiz")),
+                JSONArray(
+                    listOf(
+                        "title",
+                        "detectedLanguage",
+                        "estimatedReadMinutes",
+                        "summaryParagraphs",
+                        "keyPoints",
+                        "quiz",
+                    )
+                ),
             )
         }
 
@@ -392,7 +553,7 @@ class StudyAiRepository {
                 "systemInstruction",
                 JSONObject().put(
                     "parts",
-                    JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION)),
+                    JSONArray().put(JSONObject().put("text", STUDY_SYSTEM_INSTRUCTION)),
                 ),
             )
             put(
@@ -428,7 +589,8 @@ class StudyAiRepository {
 
     private fun parseStudyGuide(jsonString: String, sourceLabel: String): StudyGuide {
         val root = JSONObject(jsonString)
-        val title = root.optString("title", "Study Guide").ifBlank { "Study Guide" }
+        val title = root.optString("title").ifBlank { sourceLabel }
+        val detectedLanguage = root.optString("detectedLanguage").ifBlank { "Auto" }
         val estimatedMinutes = root.optInt("estimatedReadMinutes", 3).coerceIn(1, 30)
 
         val summaryArray = root.getJSONArray("summaryParagraphs")
@@ -451,7 +613,7 @@ class StudyAiRepository {
                 if (heading.isNotEmpty() || detail.isNotEmpty()) {
                     add(
                         KeyPoint(
-                            heading = heading.ifEmpty { "Takeaway ${i + 1}" },
+                            heading = heading.ifEmpty { "${i + 1}" },
                             detail = detail,
                         )
                     )
@@ -491,6 +653,7 @@ class StudyAiRepository {
         return StudyGuide(
             title = title,
             sourceLabel = sourceLabel,
+            detectedLanguage = detectedLanguage,
             estimatedReadMinutes = estimatedMinutes,
             summaryParagraphs = summaryParagraphs,
             keyPoints = keyPoints,

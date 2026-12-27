@@ -11,6 +11,33 @@ enum class StudyResultTab {
     SUMMARY,
     KEY_POINTS,
     QUIZ,
+    ASK_AI,
+}
+
+enum class ChatRole {
+    USER,
+    MODEL,
+}
+
+@Immutable
+data class ChatMessage(
+    val id: String,
+    val role: ChatRole,
+    val text: String,
+    val isError: Boolean = false,
+)
+
+sealed interface ActiveStudySource {
+    val label: String
+
+    data class Pdf(val pdf: SelectedPdf) : ActiveStudySource {
+        override val label: String get() = pdf.name
+    }
+
+    data class Text(
+        val content: String,
+        override val label: String,
+    ) : ActiveStudySource
 }
 
 @Immutable
@@ -59,6 +86,7 @@ data class QuizQuestion(
 data class StudyGuide(
     val title: String,
     val sourceLabel: String,
+    val detectedLanguage: String,
     val estimatedReadMinutes: Int,
     val summaryParagraphs: List<String>,
     val keyPoints: List<KeyPoint>,
@@ -71,16 +99,13 @@ data class StudyGuide(
 
     fun toPlainTextShare(): String = buildString {
         appendLine(title)
-        appendLine("Source: $sourceLabel • $estimatedReadMinutes min read")
+        appendLine("$sourceLabel • $detectedLanguage • $estimatedReadMinutes min")
         appendLine()
-        appendLine("SUMMARY")
         summaryParagraphs.forEach { appendLine(it).appendLine() }
-        appendLine("KEY TAKEAWAYS")
         keyPoints.forEachIndexed { i, kp ->
             appendLine("${i + 1}. ${kp.heading}: ${kp.detail}")
         }
         appendLine()
-        appendLine("5-QUESTION QUIZ")
         quiz.forEachIndexed { i, q ->
             appendLine("Q${i + 1}: ${q.question}")
             val letters = listOf("A", "B", "C", "D")

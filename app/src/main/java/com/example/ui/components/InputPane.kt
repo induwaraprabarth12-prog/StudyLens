@@ -62,6 +62,7 @@ import com.example.data.InputMode
 import com.example.data.SelectedPdf
 import com.example.ui.StudyScreenState
 import com.example.ui.theme.LocalStudyColors
+import com.example.ui.theme.resolveInputFontFamily
 
 @Composable
 fun InputPane(
@@ -453,6 +454,7 @@ private fun TextPasteCard(
                 },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
+                    fontFamily = resolveInputFontFamily(text),
                 ),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,

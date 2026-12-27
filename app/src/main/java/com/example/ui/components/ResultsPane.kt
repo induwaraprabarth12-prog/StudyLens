@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,11 +31,13 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -59,12 +63,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ChatMessage
 import com.example.data.KeyPoint
 import com.example.data.QuizQuestion
 import com.example.data.StudyGuide
 import com.example.data.StudyResultTab
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalStudyColors
+import com.example.ui.theme.MultilingualText
 
 @Composable
 fun EmptyResultsPane(modifier: Modifier = Modifier) {
@@ -111,6 +117,7 @@ fun EmptyResultsPane(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ResultsPane(
     guide: StudyGuide,
@@ -119,6 +126,9 @@ fun ResultsPane(
     selectedAnswers: Map<Int, Int>,
     quizSubmitted: Boolean,
     instantCheckEnabled: Boolean,
+    chatMessages: List<ChatMessage>,
+    chatInput: String,
+    isChatReplying: Boolean,
     onSelectTab: (StudyResultTab) -> Unit,
     onToggleKeyPoint: (Int) -> Unit,
     onSelectQuizAnswer: (Int, Int) -> Unit,
@@ -127,6 +137,12 @@ fun ResultsPane(
     onRetakeQuiz: () -> Unit,
     onCopySummary: () -> Unit,
     onShareGuide: () -> Unit,
+    onChatInputChanged: (String) -> Unit,
+    onSendChatQuestion: () -> Unit,
+    onStarterClick: (String) -> Unit,
+    onRetryLastChat: () -> Unit,
+    onClearChat: () -> Unit,
+    onCopyChatAnswer: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -153,17 +169,21 @@ fun ResultsPane(
                     verticalAlignment = Alignment.Top,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
+                        MultilingualText(
                             text = guide.title,
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             MetaChip(label = guide.sourceLabel)
+                            MetaChip(
+                                label = guide.detectedLanguage,
+                                icon = Icons.Rounded.Translate,
+                            )
                             MetaChip(
                                 label = stringResource(R.string.read_time_fmt, guide.estimatedReadMinutes),
                                 icon = Icons.Rounded.Schedule,
@@ -184,11 +204,12 @@ fun ResultsPane(
             }
         }
 
-        // Result Tab Bar
+        // 4-Tab Bar (Summary | Points | Quiz | Ask AI)
         ResultTabSwitcher(
             selectedTab = selectedTab,
             keyPointCount = guide.keyPoints.size,
             quizCount = guide.quiz.size,
+            chatCount = chatMessages.count { it.role == com.example.data.ChatRole.USER },
             onSelectTab = onSelectTab,
         )
 
@@ -220,6 +241,18 @@ fun ResultsPane(
                     onCheckScore = onCheckScore,
                     onRetakeQuiz = onRetakeQuiz,
                 )
+                StudyResultTab.ASK_AI -> AskAiSection(
+                    sourceLabel = guide.sourceLabel,
+                    messages = chatMessages,
+                    inputText = chatInput,
+                    isReplying = isChatReplying,
+                    onInputChanged = onChatInputChanged,
+                    onSendQuestion = onSendChatQuestion,
+                    onStarterClick = onStarterClick,
+                    onRetryLast = onRetryLastChat,
+                    onClearChat = onClearChat,
+                    onCopyAnswer = onCopyChatAnswer,
+                )
             }
         }
     }
@@ -247,7 +280,7 @@ private fun MetaChip(
                     modifier = Modifier.size(12.dp),
                 )
             }
-            Text(
+            MultilingualText(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -263,10 +296,11 @@ private fun ResultTabSwitcher(
     selectedTab: StudyResultTab,
     keyPointCount: Int,
     quizCount: Int,
+    chatCount: Int,
     onSelectTab: (StudyResultTab) -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, LocalStudyColors.current.cardBorder),
         modifier = Modifier.fillMaxWidth(),
@@ -288,13 +322,13 @@ private fun ResultTabSwitcher(
                     .testTag("tab_summary"),
             )
             ResultTabButton(
-                label = stringResource(R.string.result_tab_key_points),
+                label = stringResource(R.string.result_tab_points_short),
                 icon = Icons.Rounded.FormatListBulleted,
                 badge = "$keyPointCount",
                 selected = selectedTab == StudyResultTab.KEY_POINTS,
                 onClick = { onSelectTab(StudyResultTab.KEY_POINTS) },
                 modifier = Modifier
-                    .weight(1.1f)
+                    .weight(1f)
                     .testTag("tab_key_points"),
             )
             ResultTabButton(
@@ -304,8 +338,18 @@ private fun ResultTabSwitcher(
                 selected = selectedTab == StudyResultTab.QUIZ,
                 onClick = { onSelectTab(StudyResultTab.QUIZ) },
                 modifier = Modifier
-                    .weight(0.95f)
+                    .weight(1f)
                     .testTag("tab_quiz"),
+            )
+            ResultTabButton(
+                label = stringResource(R.string.result_tab_ask_ai),
+                icon = Icons.Rounded.Forum,
+                badge = if (chatCount > 0) "$chatCount" else null,
+                selected = selectedTab == StudyResultTab.ASK_AI,
+                onClick = { onSelectTab(StudyResultTab.ASK_AI) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tab_ask_ai"),
             )
         }
     }
@@ -337,36 +381,30 @@ private fun ResultTabButton(
         label = "result_tab_fg",
     )
 
-    Box(
+    Column(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(58.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .border(
                 width = 1.dp,
                 color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else Color.Transparent,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fg,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.size(18.dp),
             )
             if (badge != null) {
                 Text(
@@ -376,6 +414,16 @@ private fun ResultTabButton(
                 )
             }
         }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -427,10 +475,11 @@ private fun SummarySection(
                 }
 
                 guide.summaryParagraphs.forEach { paragraph ->
-                    Text(
+                    MultilingualText(
                         text = paragraph,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface,
+                        parseBoldMarkers = true,
                     )
                 }
 
@@ -634,13 +683,13 @@ private fun KeyPointsSection(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
+                        MultilingualText(
                             text = point.heading,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         if (point.detail.isNotEmpty()) {
-                            Text(
+                            MultilingualText(
                                 text = point.detail,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -673,7 +722,6 @@ private fun QuizSection(
     val remainingCount = (totalCount - answeredCount).coerceAtLeast(0)
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Controls header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -713,7 +761,6 @@ private fun QuizSection(
             }
         }
 
-        // Score Card revealed after checking score (or when all answered in instant check mode)
         AnimatedVisibility(visible = quizSubmitted) {
             val pct = if (totalCount > 0) (correctCount * 100) / totalCount else 0
             val (accent, messageRes) = when {
@@ -776,7 +823,6 @@ private fun QuizSection(
             }
         }
 
-        // 5 Question Cards
         questions.forEachIndexed { qIdx, question ->
             val selectedOpt = selectedAnswers[qIdx]
             val revealForQuestion = quizSubmitted || (instantCheckEnabled && selectedOpt != null)
@@ -790,7 +836,6 @@ private fun QuizSection(
             )
         }
 
-        // Instant Score Check CTA
         if (!quizSubmitted) {
             Text(
                 text = if (remainingCount > 0) {
@@ -880,7 +925,7 @@ private fun QuizQuestionCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
-                Text(
+                MultilingualText(
                     text = question.question,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -952,7 +997,7 @@ private fun QuizQuestionCard(
                                 color = badgeTextColor,
                             )
                         }
-                        Text(
+                        MultilingualText(
                             text = optionText,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -993,7 +1038,7 @@ private fun QuizQuestionCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        Text(
+                        MultilingualText(
                             text = question.explanation,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

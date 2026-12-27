@@ -9,7 +9,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.R
+import com.example.data.ActiveStudySource
 import com.example.data.ApiKeyStore
+import com.example.data.ChatMessage
+import com.example.data.ChatRole
 import com.example.data.GeminiModelOption
 import com.example.data.InputMode
 import com.example.data.KeyTestStatus
@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 private const val TAG = "StudyViewModel"
 private const val MIN_TEXT_LENGTH = 40
@@ -43,12 +47,16 @@ data class StudyScreenState(
     val activeSourceLabel: String = "Pasted Notes",
     @StringRes val validationErrorRes: Int? = null,
     val uiState: StudyUiState = StudyUiState.Idle,
+    val activeSource: ActiveStudySource? = null,
     val selectedTab: StudyResultTab = StudyResultTab.SUMMARY,
     val reviewedKeyPoints: Set<Int> = emptySet(),
     val selectedAnswers: Map<Int, Int> = emptyMap(),
     val quizSubmitted: Boolean = false,
     val instantCheckEnabled: Boolean = false,
     val showCompactResults: Boolean = false,
+    val chatMessages: List<ChatMessage> = emptyList(),
+    val chatInput: String = "",
+    val isChatReplying: Boolean = false,
     val apiKey: String = "",
     val selectedModel: GeminiModelOption = GeminiModelOption.DEFAULT,
     val showSettingsDialog: Boolean = false,
@@ -76,7 +84,9 @@ class StudyViewModel(
     val state: StateFlow<StudyScreenState> = _state.asStateFlow()
 
     private var generationJob: Job? = null
+    private var chatJob: Job? = null
     private var keyTestJob: Job? = null
+    private var lastAskedQuestion: String? = null
 
     fun openSettings(showMissingNotice: Boolean = false) {
         _state.update {
@@ -238,7 +248,8 @@ class StudyViewModel(
                     _state.update { it.copy(validationErrorRes = R.string.error_no_pdf) }
                     return
                 }
-                launchGeneration {
+                val source = ActiveStudySource.Pdf(pdf)
+                launchGeneration(source = source) {
                     aiRepository.generateFromPdf(
                         apiKey = apiKey,
                         modelOption = model,
@@ -260,7 +271,11 @@ class StudyViewModel(
                     _state.update { it.copy(validationErrorRes = R.string.error_text_too_short) }
                     return
                 }
-                launchGeneration {
+                val source = ActiveStudySource.Text(
+                    content = trimmed,
+                    label = current.activeSourceLabel,
+                )
+                launchGeneration(source = source) {
                     aiRepository.generateFromText(
                         apiKey = apiKey,
                         modelOption = model,
@@ -280,17 +295,26 @@ class StudyViewModel(
         }
     }
 
-    private fun launchGeneration(block: suspend () -> StudyGuide) {
+    private fun launchGeneration(
+        source: ActiveStudySource,
+        block: suspend () -> StudyGuide,
+    ) {
         generationJob?.cancel()
+        chatJob?.cancel()
+        lastAskedQuestion = null
         generationJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     validationErrorRes = null,
                     uiState = StudyUiState.Loading(stageIndex = 0),
+                    activeSource = source,
                     selectedTab = StudyResultTab.SUMMARY,
                     reviewedKeyPoints = emptySet(),
                     selectedAnswers = emptyMap(),
                     quizSubmitted = false,
+                    chatMessages = emptyList(),
+                    chatInput = "",
+                    isChatReplying = false,
                     showCompactResults = true,
                 )
             }
@@ -323,6 +347,122 @@ class StudyViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun onChatInputChanged(text: String) {
+        _state.update { it.copy(chatInput = text) }
+    }
+
+    fun sendChatQuestion(overrideQuestion: String? = null) {
+        val current = _state.value
+        val question = (overrideQuestion ?: current.chatInput).trim()
+        if (question.isEmpty() || current.isChatReplying) return
+
+        if (!current.hasApiKey) {
+            openSettings(showMissingNotice = true)
+            return
+        }
+
+        val source = current.activeSource ?: return
+        val historySnapshot = current.chatMessages.filter { !it.isError }
+        lastAskedQuestion = question
+
+        val userMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            role = ChatRole.USER,
+            text = question,
+        )
+
+        chatJob?.cancel()
+        chatJob = viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    chatMessages = it.chatMessages.filter { m -> !m.isError } + userMsg,
+                    chatInput = if (overrideQuestion == null) "" else it.chatInput,
+                    isChatReplying = true,
+                )
+            }
+            try {
+                val answer = aiRepository.askQuestion(
+                    apiKey = current.apiKey,
+                    modelOption = current.selectedModel,
+                    source = source,
+                    history = historySnapshot,
+                    question = question,
+                )
+                val modelMsg = ChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    role = ChatRole.MODEL,
+                    text = answer,
+                )
+                _state.update {
+                    it.copy(
+                        chatMessages = it.chatMessages + modelMsg,
+                        isChatReplying = false,
+                    )
+                }
+            } catch (e: MissingApiKeyException) {
+                _state.update {
+                    it.copy(
+                        isChatReplying = false,
+                        showSettingsDialog = true,
+                        missingKeyNotice = true,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Ask AI request failed: ${e.javaClass.simpleName}")
+                val errorMsg = ChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    role = ChatRole.MODEL,
+                    text = e.message ?: "Unable to answer right now. Please try again.",
+                    isError = true,
+                )
+                _state.update {
+                    it.copy(
+                        chatMessages = it.chatMessages + errorMsg,
+                        isChatReplying = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryLastChatQuestion() {
+        val question = lastAskedQuestion ?: return
+        val current = _state.value
+        if (!current.hasApiKey) {
+            openSettings(showMissingNotice = true)
+            return
+        }
+        val source = current.activeSource ?: return
+
+        // Drop the trailing error bubble and preceding duplicate user message before retrying
+        val cleaned = current.chatMessages
+            .dropLastWhile { it.isError }
+            .let { list ->
+                if (list.lastOrNull()?.role == ChatRole.USER && list.lastOrNull()?.text == question) {
+                    list.dropLast(1)
+                } else {
+                    list
+                }
+            }
+
+        _state.update { it.copy(chatMessages = cleaned) }
+        sendChatQuestion(overrideQuestion = question)
+    }
+
+    fun clearChat() {
+        chatJob?.cancel()
+        lastAskedQuestion = null
+        _state.update {
+            it.copy(
+                chatMessages = emptyList(),
+                chatInput = "",
+                isChatReplying = false,
+            )
         }
     }
 
@@ -387,6 +527,8 @@ class StudyViewModel(
 
     fun startNewMaterial() {
         generationJob?.cancel()
+        chatJob?.cancel()
+        lastAskedQuestion = null
         _state.update {
             StudyScreenState(
                 inputMode = it.inputMode,

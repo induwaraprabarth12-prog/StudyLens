@@ -84,4 +84,21 @@
     <string name="settings_removed_snackbar">Gemini API key removed</string>
     <string name="api_key_banner_missing">Add your Gemini API key to start</string>
     <string name="api_key_banner_action">Add Key</string>
+    <string name="result_tab_points_short">Points</string>
+    <string name="result_tab_ask_ai">Ask AI</string>
+    <string name="ask_ai_section_label">CHAT WITH MATERIAL</string>
+    <string name="ask_ai_subtitle">Ask in Sinhala, Singlish, Tamil, or English — answers match your language.</string>
+    <string name="ask_ai_empty_title">Ask anything about your material</string>
+    <string name="ask_ai_empty_hint">Answers stay grounded in your uploaded PDF or notes and match the language you write in.</string>
+    <string name="ask_ai_starter_1">Explain the main idea simply</string>
+    <string name="ask_ai_starter_2">List key terms &amp; concepts</string>
+    <string name="ask_ai_starter_3">Give 3 exam-ready tips from this</string>
+    <string name="ask_ai_input_placeholder">Ask a question in any language…</string>
+    <string name="ask_ai_send_cd">Send question</string>
+    <string name="ask_ai_clear_cd">Clear chat</string>
+    <string name="ask_ai_copy_cd">Copy answer</string>
+    <string name="ask_ai_copied">Answer copied to clipboard</string>
+    <string name="ask_ai_thinking">Thinking…</string>
+    <string name="ask_ai_error_prefix">Could not reply</string>
+    <string name="cd_language_badge">Detected language</string>
 </resources>

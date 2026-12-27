@@ -35,6 +35,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.StudyGuide
+import com.example.data.StudyResultTab
 import com.example.data.StudyUiState
 import com.example.ui.components.ApiKeySettingsDialog
 import com.example.ui.components.EmptyResultsPane
@@ -69,6 +71,7 @@ fun StudyLensApp() {
     val scope = rememberCoroutineScope()
 
     val copiedMessage = stringResource(R.string.summary_copied)
+    val answerCopiedMessage = stringResource(R.string.ask_ai_copied)
     val savedMessage = stringResource(R.string.settings_saved_snackbar)
     val removedMessage = stringResource(R.string.settings_removed_snackbar)
 
@@ -90,6 +93,14 @@ fun StudyLensApp() {
         clipboard.setPrimaryClip(ClipData.newPlainText(guide.title, summaryText))
         scope.launch {
             snackbarHostState.showSnackbar(copiedMessage)
+        }
+    }
+
+    val copyChatAnswerAction: (String) -> Unit = { text ->
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Ask AI", text))
+        scope.launch {
+            snackbarHostState.showSnackbar(answerCopiedMessage)
         }
     }
 
@@ -168,6 +179,15 @@ fun StudyLensApp() {
                 )
 
                 if (isExpanded) {
+                    val rightScrollState = rememberScrollState()
+                    LaunchedEffect(state.chatMessages.size, state.isChatReplying, state.selectedTab) {
+                        if (state.selectedTab == StudyResultTab.ASK_AI &&
+                            (state.chatMessages.isNotEmpty() || state.isChatReplying)
+                        ) {
+                            rightScrollState.animateScrollTo(rightScrollState.maxValue)
+                        }
+                    }
+
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -199,7 +219,7 @@ fun StudyLensApp() {
                         Column(
                             modifier = Modifier
                                 .weight(0.58f)
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(rightScrollState)
                                 .padding(bottom = 24.dp),
                         ) {
                             StudyRightPaneContent(
@@ -207,6 +227,7 @@ fun StudyLensApp() {
                                 viewModel = viewModel,
                                 onCopySummary = copySummaryAction,
                                 onShareGuide = shareGuideAction,
+                                onCopyChatAnswer = copyChatAnswerAction,
                             )
                         }
                     }
@@ -224,6 +245,20 @@ fun StudyLensApp() {
                                 .widthIn(max = 680.dp),
                         ) { showingResults ->
                             val scrollState = rememberScrollState()
+                            LaunchedEffect(
+                                showingResults,
+                                state.chatMessages.size,
+                                state.isChatReplying,
+                                state.selectedTab,
+                            ) {
+                                if (showingResults &&
+                                    state.selectedTab == StudyResultTab.ASK_AI &&
+                                    (state.chatMessages.isNotEmpty() || state.isChatReplying)
+                                ) {
+                                    scrollState.animateScrollTo(scrollState.maxValue)
+                                }
+                            }
+
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -258,6 +293,7 @@ fun StudyLensApp() {
                                         viewModel = viewModel,
                                         onCopySummary = copySummaryAction,
                                         onShareGuide = shareGuideAction,
+                                        onCopyChatAnswer = copyChatAnswerAction,
                                     )
                                     Spacer(modifier = Modifier.height(12.dp))
                                 }
@@ -276,6 +312,7 @@ private fun StudyRightPaneContent(
     viewModel: StudyViewModel,
     onCopySummary: (StudyGuide) -> Unit,
     onShareGuide: (StudyGuide) -> Unit,
+    onCopyChatAnswer: (String) -> Unit,
 ) {
     when (val ui = state.uiState) {
         StudyUiState.Idle -> EmptyResultsPane()
@@ -292,6 +329,9 @@ private fun StudyRightPaneContent(
             selectedAnswers = state.selectedAnswers,
             quizSubmitted = state.quizSubmitted,
             instantCheckEnabled = state.instantCheckEnabled,
+            chatMessages = state.chatMessages,
+            chatInput = state.chatInput,
+            isChatReplying = state.isChatReplying,
             onSelectTab = viewModel::selectResultTab,
             onToggleKeyPoint = viewModel::toggleKeyPointReviewed,
             onSelectQuizAnswer = viewModel::selectQuizAnswer,
@@ -300,6 +340,12 @@ private fun StudyRightPaneContent(
             onRetakeQuiz = viewModel::retakeQuiz,
             onCopySummary = { onCopySummary(ui.studyGuide) },
             onShareGuide = { onShareGuide(ui.studyGuide) },
+            onChatInputChanged = viewModel::onChatInputChanged,
+            onSendChatQuestion = { viewModel.sendChatQuestion() },
+            onStarterClick = { starter -> viewModel.sendChatQuestion(overrideQuestion = starter) },
+            onRetryLastChat = viewModel::retryLastChatQuestion,
+            onClearChat = viewModel::clearChat,
+            onCopyChatAnswer = onCopyChatAnswer,
         )
     }
 }
